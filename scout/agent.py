@@ -14,6 +14,7 @@ import json
 import time
 import traceback
 import uuid
+from typing import Callable
 
 import sentry_sdk
 
@@ -34,7 +35,12 @@ Then reply with ONLY a JSON object:
 LEAN_RULES = "\nCall each tool at most once with the same arguments. Do not re-fetch data you already have."
 
 
-def scout(repo: str, number: int, llm, lean: bool = True) -> dict:
+def _quiet(line: str) -> None:
+    pass
+
+
+def scout(repo: str, number: int, llm, lean: bool = True, log: Callable[[str], None] = _quiet) -> dict:
+    """Run the agent. `log` receives one line per event as it happens (see --verbose)."""
     max_steps = 8 if lean else 15
     system = SYSTEM_PROMPT + (LEAN_RULES if lean else "")
     messages: list[dict] = [
@@ -57,6 +63,9 @@ def scout(repo: str, number: int, llm, lean: bool = True) -> dict:
         answer = None
         for _ in range(max_steps):
             stats["steps"] += 1
+            log(f"[step {stats['steps']}] model call: {llm.model}")
+            waited = stats["rate_limit_wait_s"]
+            t0 = time.monotonic()
             with tracing.chat_span(llm.model, llm.provider, system, messages, TOOL_SCHEMAS) as span:
                 try:
                     result = llm.chat(messages, TOOL_SCHEMAS)
@@ -72,12 +81,19 @@ def scout(repo: str, number: int, llm, lean: bool = True) -> dict:
             usage = result.get("usage") or {}
             stats["input_tokens"] += int(usage.get("prompt_tokens") or 0)
             stats["output_tokens"] += int(usage.get("completion_tokens") or 0)
+            waited = stats["rate_limit_wait_s"] - waited
+            log(
+                f"  <- {int(usage.get('prompt_tokens') or 0):,} tokens in, "
+                f"{int(usage.get('completion_tokens') or 0):,} out, {time.monotonic() - t0:.2f}s"
+                + (f" (including {waited:.0f}s rate-limit wait)" if waited else "")
+            )
 
             msg = result["choices"][0]["message"]
             calls = msg.get("tool_calls") or []
             if not calls and not (msg.get("content") or "").strip():
                 # Empty final message: ask again once with the same conversation.
                 stats["empty_answers"] += 1
+                log("  empty answer from the model")
                 if stats["empty_answers"] > 1:
                     break
                 continue
@@ -93,6 +109,8 @@ def scout(repo: str, number: int, llm, lean: bool = True) -> dict:
                 except json.JSONDecodeError:
                     args = {}
                 stats["tool_calls"] += 1
+                log(f"  tool call: {name} {json.dumps(args)}")
+                hits, errors, t0 = stats["cache_hits"], stats["tool_errors"], time.monotonic()
                 key = f"{name}:{json.dumps(args, sort_keys=True)}"
                 with tracing.tool_span(name, TOOLS.get(name, (None, "unknown tool"))[1], args) as tspan:
                     if lean and key in cache:
@@ -105,6 +123,8 @@ def scout(repo: str, number: int, llm, lean: bool = True) -> dict:
                             cache[key] = output
                     tspan.set_attribute("gen_ai.tool.call.result", output)
                 stats["tool_output_chars"] += len(output)
+                note = " (cached)" if stats["cache_hits"] > hits else " (error)" if stats["tool_errors"] > errors else ""
+                log(f"  <- {len(output):,} chars, {time.monotonic() - t0:.2f}s{note}")
                 messages.append({"role": "tool", "tool_call_id": call["id"], "content": output})
 
         stats["duration_s"] = round(time.monotonic() - started, 2)

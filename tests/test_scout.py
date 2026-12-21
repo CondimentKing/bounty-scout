@@ -176,3 +176,17 @@ def test_empty_answer_retried_once(empties, answered):
     result = agent.scout("o/r", 5, llm, lean=True)
     assert (result["answer"] is not None) == answered
     assert result["stats"]["empty_answers"] == empties
+
+
+def test_verbose_log_reports_each_step_without_keys(monkeypatch, capsys):
+    monkeypatch.setenv("LLM_API_KEY", "secret-llm")
+    monkeypatch.setenv("GITHUB_TOKEN", "secret-gh")
+    lines = []
+    agent.scout("o/r", 5, FakeLLM("o/r", 5), log=lines.append)
+    text = "\n".join(lines)
+    assert text.count("model call:") == 5 and text.count("tool call:") == 4
+    assert 'get_issue {"repo": "o/r", "number": 5}' in text
+    assert "tokens in" in text and "chars" in text and "secret" not in text
+
+    agent.scout("o/r", 5, FakeLLM("o/r", 5))  # off by default
+    assert capsys.readouterr().err == ""

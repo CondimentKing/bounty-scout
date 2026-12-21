@@ -41,6 +41,7 @@ python main.py asyncapi/website#5983 --naive   # v1
 - `LLM_API_KEY`: any OpenAI-compatible API. Defaults to Groq's free tier with the open-weight `openai/gpt-oss-20b`. Change `LLM_BASE_URL` / `LLM_MODEL` / `LLM_PROVIDER` for OpenRouter, Ollama, etc.
 - `SENTRY_DSN`: from your Sentry project. Without it, spans are written to `traces.jsonl` and you can summarise them with `python -m scout.report`.
 - `GITHUB_TOKEN` (optional): raises GitHub's limit from 60 to 5,000 requests/hour.
+- `--verbose` prints each model and tool call live (arguments, result size, time, tokens). It goes to stderr, so stdout is still just the JSON result.
 - `--fake` runs a scripted model for offline testing (no API key needed). Its token counts are estimates, not real usage.
 
 In Sentry, open **Explore → Agents** (or Dashboards → AI Agents) to see runs, models, tools, and the Conversations view.
