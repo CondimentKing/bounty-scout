@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.env
+traces.jsonl
+results/
+*llm_errors.jsonl
